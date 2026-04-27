@@ -1,0 +1,11 @@
+node_modules/
+.claude/
+dist/
+dist-electron/
+release/
+.env
+.env.local
+*.log
+*.orig
+.DS_Store
+Thumbs.db
