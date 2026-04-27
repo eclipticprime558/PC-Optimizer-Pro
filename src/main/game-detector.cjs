@@ -22,6 +22,8 @@ const SUPPORTED_GAMES = new Set([
   'Minecraft', 'League of Legends', 'Dota 2',
   'Cyberpunk 2077', 'Elden Ring', 'Warzone',
   'Overwatch 2', 'Destiny 2', 'Rainbow Six Siege',
+  'Marathon',
+  'World of Warcraft',
 ]);
 
 function parseSteamVdf(content) {
@@ -115,6 +117,37 @@ function detectGogGames() {
   return games;
 }
 
+function detectBattleNetGames() {
+  const games = [];
+
+  // Find WoW install path via registry, then fall back to common paths
+  let wowInstall = null;
+  try {
+    const out = execSync(
+      'reg query "HKLM\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment\\World of Warcraft" /v InstallPath 2>nul',
+      { encoding: 'utf8', timeout: 5000 }
+    );
+    const m = out.match(/InstallPath\s+REG_SZ\s+(.+)/);
+    if (m) wowInstall = m[1].trim();
+  } catch {}
+
+  if (!wowInstall) {
+    const candidates = [
+      path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'World of Warcraft'),
+      'C:\\World of Warcraft',
+      'D:\\World of Warcraft',
+      'E:\\World of Warcraft',
+    ];
+    wowInstall = candidates.find((p) => fs.existsSync(path.join(p, '_retail_'))) ?? null;
+  }
+
+  if (wowInstall) {
+    games.push({ name: 'World of Warcraft', platform: 'Battle.net', appid: 'wow', supported: true, installPath: wowInstall });
+  }
+
+  return games;
+}
+
 function detectRiotGames() {
   const games = [];
   const riotBase = path.join(process.env.LOCALAPPDATA ?? '', 'Riot Games');
@@ -138,6 +171,7 @@ async function detectGames() {
     ...detectEpicGames(),
     ...detectGogGames(),
     ...detectRiotGames(),
+    ...detectBattleNetGames(),
   ];
 
   // Deduplicate by name

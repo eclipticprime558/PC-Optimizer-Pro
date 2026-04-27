@@ -59,6 +59,48 @@ const GAME_REGISTRY = {
       return fs.existsSync(p) ? p : null;
     },
   },
+  'World of Warcraft': {
+    // Config.wtf lives inside the retail folder; we discover the install path dynamically
+    configDir: null,
+    configFile: 'Config.wtf',
+    format: 'wow',
+    findFile() {
+      let wowRoot = null;
+      try {
+        const { execSync } = require('child_process');
+        const out = execSync(
+          'reg query "HKLM\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment\\World of Warcraft" /v InstallPath 2>nul',
+          { encoding: 'utf8', timeout: 5000 }
+        );
+        const m = out.match(/InstallPath\s+REG_SZ\s+(.+)/);
+        if (m) wowRoot = m[1].trim();
+      } catch {}
+
+      if (!wowRoot) {
+        const candidates = [
+          path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'World of Warcraft'),
+          'C:\\World of Warcraft', 'D:\\World of Warcraft', 'E:\\World of Warcraft',
+        ];
+        wowRoot = candidates.find((p) => fs.existsSync(path.join(p, '_retail_'))) ?? null;
+      }
+
+      if (!wowRoot) return null;
+      const cfg = path.join(wowRoot, '_retail_', 'WTF', 'Config.wtf');
+      return fs.existsSync(cfg) ? cfg : null;
+    },
+  },
+
+  'Marathon': {
+    // Bungie Marathon (2025) — UE5 game, standard Unreal config layout
+    configDir: path.join(LOCAL, 'Marathon', 'Saved', 'Config', 'WindowsClient'),
+    configFile: 'GameUserSettings.ini',
+    format: 'ini',
+    findFile(dir) {
+      const p = path.join(dir, 'GameUserSettings.ini');
+      return fs.existsSync(p) ? p : null;
+    },
+  },
+
   'Counter-Strike 2': {
     configDir: null, // Located in Steam userdata — detected dynamically
     configFile: 'cs2_video.txt',
@@ -147,6 +189,56 @@ function serializeKv(original, patches) {
   return out.join('\r\n');
 }
 
+// WoW Config.wtf format: SET key "value" or SET key value
+function parseWow(content) {
+  const result = {};
+  for (const line of content.split(/\r?\n/)) {
+    const m = line.match(/^SET\s+(\S+)\s+"?([^"]*)"?\s*$/);
+    if (m) result[m[1]] = m[2];
+  }
+  return result;
+}
+
+function serializeWow(original, patches) {
+  const lines = original.split(/\r?\n/);
+  const applied = new Set();
+
+  const out = lines.map((line) => {
+    const m = line.match(/^(SET\s+)(\S+)(\s+)(.*)/);
+    if (!m) return line;
+    const key = m[2];
+    if (key in patches) {
+      applied.add(key);
+      const val = String(patches[key]);
+      // Preserve quoting style: use quotes if original had them or value has spaces
+      const quoted = val.includes(' ') || original.includes(`"${val}"`);
+      return `${m[1]}${key}${m[3]}${quoted ? `"${val}"` : val}`;
+    }
+    return line;
+  });
+
+  for (const [k, v] of Object.entries(patches)) {
+    if (!applied.has(k)) {
+      const val = String(v);
+      out.push(`SET ${k} "${val}"`);
+    }
+  }
+
+  return out.join('\r\n');
+}
+
+function parseByFormat(format, content) {
+  if (format === 'kv')  return parseKv(content);
+  if (format === 'wow') return parseWow(content);
+  return parseIni(content);
+}
+
+function serializeByFormat(format, original, patches) {
+  if (format === 'kv')  return serializeKv(original, patches);
+  if (format === 'wow') return serializeWow(original, patches);
+  return serializeIni(original, patches);
+}
+
 function readConfig(gameName) {
   const reg = GAME_REGISTRY[gameName];
   if (!reg) return { supported: false, exists: false, settings: {} };
@@ -156,7 +248,7 @@ function readConfig(gameName) {
 
   try {
     const content = fs.readFileSync(filePath, 'utf8');
-    const settings = reg.format === 'kv' ? parseKv(content) : parseIni(content);
+    const settings = parseByFormat(reg.format, content);
     return { supported: true, exists: true, filePath, settings };
   } catch (err) {
     return { supported: true, exists: false, error: err.message, settings: {} };
@@ -172,12 +264,9 @@ function writeConfig(gameName, patches) {
 
   try {
     const original = fs.readFileSync(filePath, 'utf8');
-    // Backup before writing
     fs.writeFileSync(filePath + '.bak', original);
 
-    const updated = reg.format === 'kv'
-      ? serializeKv(original, patches)
-      : serializeIni(original, patches);
+    const updated = serializeByFormat(reg.format, original, patches);
 
     fs.writeFileSync(filePath, updated, 'utf8');
     return { success: true, filePath, backupPath: filePath + '.bak' };
