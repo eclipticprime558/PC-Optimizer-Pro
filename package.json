@@ -28,7 +28,7 @@
     "wait-on": "^8.0.1"
   },
   "build": {
-    "appId": "com.varay.pc-optimizer-pro",
+    "appId": "com.eclipticprime.pc-optimizer-pro",
     "productName": "PC Optimizer Pro",
     "win": {
       "target": "nsis",
